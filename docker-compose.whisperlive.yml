@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  whisperlive-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.whisperlive
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+    volumes:
+      # Mount the web client for easy access
+      - ./whisper_live_web_client.html:/app/whisper_live_web_client.html
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # Optional: Add a simple web server to serve the HTML client
+  whisperlive-web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - ./whisper_live_web_client.html:/usr/share/nginx/html/index.html
+      - ./nginx.conf:/etc/nginx/nginx.conf
+    depends_on:
+      - whisperlive-server
+    restart: unless-stopped
+
+networks:
+  default:
+    name: whisperlive-network

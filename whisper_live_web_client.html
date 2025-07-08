@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhisperLive Web Client</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: white;
+        }
+        
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+        }
+        
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.3);
+        }
+        
+        .controls {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 30px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        
+        button {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 25px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: linear-gradient(45deg, #ff6b6b, #ee5a24);
+            color: white;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+        }
+        
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .status {
+            text-align: center;
+            margin-bottom: 20px;
+            padding: 15px;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            font-weight: bold;
+        }
+        
+        .transcription-area {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+            padding: 20px;
+            min-height: 200px;
+            max-height: 400px;
+            overflow-y: auto;
+            border: 2px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .transcription-text {
+            margin: 10px 0;
+            padding: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            border-left: 4px solid #00ff88;
+        }
+        
+        .timestamp {
+            font-size: 0.8em;
+            color: #ccc;
+            margin-bottom: 5px;
+        }
+        
+        .error {
+            color: #ff6b6b;
+            background: rgba(255, 107, 107, 0.1);
+            border-left-color: #ff6b6b;
+        }
+        
+        .connection-info {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding: 15px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+        }
+        
+        .server-url {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        input[type="text"] {
+            padding: 8px 12px;
+            border: none;
+            border-radius: 5px;
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            font-size: 14px;
+        }
+        
+        input[type="text"]::placeholder {
+            color: rgba(255, 255, 255, 0.7);
+        }
+        
+        .mic-indicator {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #666;
+            transition: background 0.3s ease;
+        }
+        
+        .mic-indicator.active {
+            background: #00ff88;
+            animation: pulse 1s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { opacity: 1; }
+            50% { opacity: 0.5; }
+            100% { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎤 WhisperLive</h1>
+        
+        <div class="connection-info">
+            <div class="server-url">
+                <label for="serverUrl">Server URL:</label>
+                <input type="text" id="serverUrl" value="ws://localhost:8000/ws" placeholder="WebSocket URL">
+            </div>
+            <div class="mic-indicator" id="micIndicator"></div>
+        </div>
+        
+        <div class="controls">
+            <button id="connectBtn" onclick="connect()">Connect</button>
+            <button id="startBtn" onclick="startRecording()" disabled>Start Recording</button>
+            <button id="stopBtn" onclick="stopRecording()" disabled>Stop Recording</button>
+            <button id="clearBtn" onclick="clearTranscriptions()">Clear</button>
+        </div>
+        
+        <div class="status" id="status">Disconnected</div>
+        
+        <div class="transcription-area" id="transcriptionArea">
+            <div class="transcription-text">
+                <div class="timestamp">Ready to transcribe...</div>
+                <div>Click "Connect" to start, then "Start Recording" to begin speech recognition.</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let websocket = null;
+        let mediaRecorder = null;
+        let audioContext = null;
+        let clientId = 'web_client_' + Math.random().toString(36).substr(2, 9);
+        let isRecording = false;
+
+        function updateStatus(message, isError = false) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.className = 'status' + (isError ? ' error' : '');
+        }
+
+        function updateMicIndicator(active) {
+            const indicator = document.getElementById('micIndicator');
+            indicator.className = 'mic-indicator' + (active ? ' active' : '');
+        }
+
+        function addTranscription(text, isError = false) {
+            const area = document.getElementById('transcriptionArea');
+            const div = document.createElement('div');
+            div.className = 'transcription-text' + (isError ? ' error' : '');
+            
+            const timestamp = document.createElement('div');
+            timestamp.className = 'timestamp';
+            timestamp.textContent = new Date().toLocaleTimeString();
+            
+            const textDiv = document.createElement('div');
+            textDiv.textContent = text;
+            
+            div.appendChild(timestamp);
+            div.appendChild(textDiv);
+            area.appendChild(div);
+            
+            // Auto-scroll to bottom
+            area.scrollTop = area.scrollHeight;
+        }
+
+        async function connect() {
+            const serverUrl = document.getElementById('serverUrl').value;
+            
+            try {
+                updateStatus('Connecting...');
+                websocket = new WebSocket(`${serverUrl}/${clientId}`);
+                
+                websocket.onopen = function() {
+                    updateStatus('Connected');
+                    document.getElementById('connectBtn').disabled = true;
+                    document.getElementById('startBtn').disabled = false;
+                    addTranscription('Connected to WhisperLive server');
+                };
+                
+                websocket.onmessage = function(event) {
+                    try {
+                        const data = JSON.parse(event.data);
+                        
+                        if (data.type === 'transcription') {
+                            addTranscription(data.text);
+                        } else if (data.type === 'connection') {
+                            addTranscription(data.message);
+                        } else if (data.type === 'error') {
+                            addTranscription('Error: ' + data.message, true);
+                        }
+                    } catch (e) {
+                        console.error('Error parsing message:', e);
+                    }
+                };
+                
+                websocket.onclose = function() {
+                    updateStatus('Disconnected');
+                    document.getElementById('connectBtn').disabled = false;
+                    document.getElementById('startBtn').disabled = true;
+                    document.getElementById('stopBtn').disabled = true;
+                    updateMicIndicator(false);
+                    isRecording = false;
+                    addTranscription('Disconnected from server');
+                };
+                
+                websocket.onerror = function(error) {
+                    updateStatus('Connection error', true);
+                    addTranscription('Connection error: ' + error, true);
+                };
+                
+            } catch (error) {
+                updateStatus('Failed to connect', true);
+                addTranscription('Failed to connect: ' + error.message, true);
+            }
+        }
+
+        async function startRecording() {
+            if (!websocket || websocket.readyState !== WebSocket.OPEN) {
+                addTranscription('Not connected to server', true);
+                return;
+            }
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                audioContext = new AudioContext();
+                const source = audioContext.createMediaStreamSource(stream);
+                
+                // Create a script processor to handle audio data
+                const processor = audioContext.createScriptProcessor(4096, 1, 1);
+                
+                processor.onaudioprocess = function(e) {
+                    if (isRecording && websocket && websocket.readyState === WebSocket.OPEN) {
+                        const inputData = e.inputBuffer.getChannelData(0);
+                        // Convert to 16kHz if needed (simplified - just send as is for demo)
+                        websocket.send(inputData.buffer);
+                    }
+                };
+                
+                source.connect(processor);
+                processor.connect(audioContext.destination);
+                
+                isRecording = true;
+                updateStatus('Recording...');
+                updateMicIndicator(true);
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+                addTranscription('Started recording - speak now!');
+                
+            } catch (error) {
+                addTranscription('Failed to start recording: ' + error.message, true);
+            }
+        }
+
+        function stopRecording() {
+            isRecording = false;
+            updateStatus('Connected');
+            updateMicIndicator(false);
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+            addTranscription('Stopped recording');
+            
+            if (audioContext) {
+                audioContext.close();
+                audioContext = null;
+            }
+        }
+
+        function clearTranscriptions() {
+            const area = document.getElementById('transcriptionArea');
+            area.innerHTML = '<div class="transcription-text"><div class="timestamp">Ready to transcribe...</div><div>Click "Connect" to start, then "Start Recording" to begin speech recognition.</div></div>';
+        }
+
+        // Handle page unload
+        window.addEventListener('beforeunload', function() {
+            if (websocket) {
+                websocket.close();
+            }
+            if (audioContext) {
+                audioContext.close();
+            }
+        });
+    </script>
+</body>
+</html>
